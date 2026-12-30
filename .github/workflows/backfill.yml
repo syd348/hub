@@ -1,0 +1,31 @@
+name: Backfill
+
+# 일일 크롤러는 기업마당 최신 200건만 조회한다 — 크롤러가 오래 멈춰 그 밖의 공고가 빠졌을 때 수동으로 실행한다.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backfill
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # AI 추출은 건너뛴다 — 전체 공고를 추출하면 오래 걸리고 Gemini 무료 한도를 소진한다
+      - name: Run backfill
+        run: npm run backfill -w @hub/crawler -- --skip-ai
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BIZINFO_API_KEY: ${{ secrets.BIZINFO_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

@@ -87,6 +87,21 @@ describe('processAnnouncements', () => {
     expect(state.upsertSubsidies.mock.calls[1][0][0].employees).toBe('50인 미만')
   })
 
+  it('시간 예산이 0이면 추출은 건너뛰되, 기존 캐시는 반영해 전부 저장한다', async () => {
+    state.cache.set('F1', extracted('50인 미만'))
+
+    const result = await processAnnouncements(
+      [makeItem('CACHED', pdf('F1')), makeItem('PENDING', pdf('F2'))],
+      { enrichBudgetMs: 0 },
+    )
+
+    expect(state.enrichAnnouncements).not.toHaveBeenCalled()
+    expect(state.upsertSubsidies).toHaveBeenCalledTimes(1)
+    expect(upsertedIds(0)).toEqual(['CACHED', 'PENDING'])
+    expect(state.upsertSubsidies.mock.calls[0][0][0].employees).toBe('50인 미만')
+    expect(result.upserted).toBe(2)
+  })
+
   it('빈 배열이면 저장도 추출도 하지 않는다', async () => {
     expect(await processAnnouncements([])).toEqual({ upserted: 0, expired: 0 })
     expect(state.upsertSubsidies).not.toHaveBeenCalled()

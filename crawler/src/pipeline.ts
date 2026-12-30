@@ -14,7 +14,7 @@ export interface ProcessResult {
 }
 
 export interface ProcessOptions {
-  /** AI 추출에 쓸 최대 시간(ms). 생략하면 제한 없음(로컬에서 돌리는 backfill용) */
+  /** AI 추출에 쓸 최대 시간(ms). 생략하면 제한 없음, 0이면 추출을 건너뛴다 */
   enrichBudgetMs?: number
 }
 
@@ -55,7 +55,7 @@ export async function processAnnouncements(
   const { count } = await upsertSubsidies(active.map(({ subsidy }) => subsidy))
 
   const pending = active.map(({ item }) => item).filter((item) => needsEnrichment(item, cache))
-  if (pending.length > 0) {
+  if (pending.length > 0 && enrichBudgetMs !== 0) {
     await enrichAnnouncements(pending, enrichBudgetMs)
     const extracted = await getCachedExtractions(attachmentIds(pending))
     const enriched = pending.filter((item) => !needsEnrichment(item, extracted))

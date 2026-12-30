@@ -3,16 +3,19 @@ import { processAnnouncements } from './pipeline.js'
 
 const PAGE_UNIT = 200
 const DELAY_MS = 300
+/** AI 추출 없이 공고만 저장한다. 이미 캐시된 추출 결과는 그대로 반영된다 */
+const SKIP_AI = process.argv.includes('--skip-ai')
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 /**
- * 전체 백필 스크립트 (이슈 #40) — 최초 1회 수동 실행 목적.
+ * 전체 백필 스크립트 (이슈 #40) — 최초 1회, 또는 크롤러가 오래 멈춘 뒤 수동 실행 목적.
  * pageIndex를 1부터 증가시키며 API 전체(totCnt)를 순회, 페이지마다 upsert한다.
  * 응답이 비었거나 PAGE_UNIT보다 적게 오면 마지막 페이지로 보고 중단.
- * 실행: npm run backfill -w @hub/crawler
+ * 실행: npm run backfill -w @hub/crawler (AI 추출 생략: 뒤에 `-- --skip-ai`)
+ * GitHub Actions에서는 `.github/workflows/backfill.yml`을 수동 실행한다.
  */
 async function main(): Promise<void> {
   let pageIndex = 1
@@ -30,7 +33,7 @@ async function main(): Promise<void> {
     }
     totalSeen += items.length
 
-    const { upserted, expired } = await processAnnouncements(items)
+    const { upserted, expired } = await processAnnouncements(items, SKIP_AI ? { enrichBudgetMs: 0 } : {})
     totalUpserted += upserted
     totalExpired += expired
 
