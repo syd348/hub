@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const state = vi.hoisted(() => ({
   rows: [] as { id: string; deadline: string }[],
   deletedIds: null as string[] | null,
+  deleteCalls: [] as number[],
 }))
 
 vi.mock('./supabase.js', () => ({
@@ -16,7 +17,8 @@ vi.mock('./supabase.js', () => ({
       }),
       delete: () => ({
         in: (_column: string, ids: string[]) => {
-          state.deletedIds = ids
+          state.deletedIds = [...(state.deletedIds ?? []), ...ids]
+          state.deleteCalls.push(ids.length)
           return Promise.resolve({ error: null })
         },
       }),
@@ -24,7 +26,8 @@ vi.mock('./supabase.js', () => ({
   },
 }))
 
-import { recomputeDday, sweepExpired } from './sweep.js'
+import { recomputeDday } from '@hub/shared'
+import { sweepExpired } from './sweep.js'
 
 const NOW = new Date(2026, 6, 25) // 2026-07-25
 
@@ -56,6 +59,7 @@ describe('sweepExpired', () => {
   beforeEach(() => {
     state.rows = []
     state.deletedIds = null
+    state.deleteCalls = []
   })
 
   it('마감 지난 공고만 삭제 대상으로 골라 삭제한다', async () => {
@@ -67,6 +71,14 @@ describe('sweepExpired', () => {
     const result = await sweepExpired(NOW)
     expect(result.deleted).toBe(1)
     expect(state.deletedIds).toEqual(['expired-1'])
+  })
+
+  it('마감 지난 공고가 많으면 100건씩 나눠 전부 삭제한다', async () => {
+    state.rows = Array.from({ length: 250 }, (_, i) => ({ id: `expired-${i}`, deadline: '2026. 7. 1' }))
+    const result = await sweepExpired(NOW)
+    expect(result.deleted).toBe(250)
+    expect(state.deleteCalls).toEqual([100, 100, 50])
+    expect(new Set(state.deletedIds).size).toBe(250)
   })
 
   it('마감 지난 공고가 없으면 삭제를 호출하지 않는다', async () => {

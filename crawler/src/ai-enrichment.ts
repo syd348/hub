@@ -49,9 +49,21 @@ export async function enrichAnnouncement(item: BizinfoAnnouncement): Promise<voi
   }
 }
 
-/** 신규 공고 목록을 순차적으로 처리한다(동시 호출은 RPM 한도를 쉽게 넘긴다) */
-export async function enrichAnnouncements(items: BizinfoAnnouncement[]): Promise<void> {
-  for (const item of items) {
+/**
+ * 공고 목록을 순차적으로 처리한다(동시 호출은 RPM 한도를 쉽게 넘긴다).
+ * `budgetMs`를 넘기면 다음 공고를 시작하지 않고 멈춘다 — 이미 시작한 1건은 끝까지 처리한다.
+ * 남은 공고는 캐시가 비어 있어 다음 실행에서 이어서 처리된다.
+ */
+export async function enrichAnnouncements(
+  items: BizinfoAnnouncement[],
+  budgetMs: number = Number.POSITIVE_INFINITY,
+): Promise<void> {
+  const startedAt = Date.now()
+  for (const [index, item] of items.entries()) {
+    if (Date.now() - startedAt >= budgetMs) {
+      console.log(`[crawler] AI 추출 시간 예산 소진 — 남은 ${items.length - index}건은 다음 실행에서 처리`)
+      return
+    }
     await enrichAnnouncement(item)
   }
 }

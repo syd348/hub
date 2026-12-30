@@ -25,7 +25,7 @@ vi.mock('./gemini-extract.js', () => ({
 }))
 vi.mock('./hwpx.js', () => ({ extractHwpxText: state.extractHwpxText }))
 
-import { enrichAnnouncement } from './ai-enrichment.js'
+import { enrichAnnouncement, enrichAnnouncements } from './ai-enrichment.js'
 
 const item = { pblancId: 'PBLN_1' } as BizinfoAnnouncement
 const FIELDS = { employees: null } as never
@@ -106,5 +106,40 @@ describe('enrichAnnouncement', () => {
 
     await expect(run()).resolves.toBeUndefined()
     expect(state.saveExtraction).not.toHaveBeenCalled()
+  })
+})
+
+describe('enrichAnnouncements — 시간 예산', () => {
+  const items = ['A', 'B', 'C'].map((id) => ({ pblancId: id }) as BizinfoAnnouncement)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+    state.isBudgetExhausted.mockReturnValue(false)
+    state.parseAttachment.mockImplementation((i: BizinfoAnnouncement) => ({
+      atchFileId: i.pblancId,
+      format: 'pdf',
+      downloadUrl: 'x',
+    }))
+    state.getCachedExtraction.mockResolvedValue(null)
+    state.downloadAttachment.mockResolvedValue(Buffer.from([1]))
+    state.extractStructuredFields.mockResolvedValue({ model: 'm', fields: FIELDS })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // 1건당 호출 후 대기 4초
+  it.each([
+    { budgetMs: 0, processed: [] },
+    { budgetMs: 4000, processed: ['A'] },
+    { budgetMs: 4001, processed: ['A', 'B'] },
+    { budgetMs: undefined, processed: ['A', 'B', 'C'] },
+  ])('budgetMs=$budgetMs이면 $processed만 처리한다', async ({ budgetMs, processed }) => {
+    const promise = enrichAnnouncements(items, budgetMs)
+    await vi.runAllTimersAsync()
+    await promise
+    expect(state.saveExtraction.mock.calls.map((c) => c[0])).toEqual(processed)
   })
 })

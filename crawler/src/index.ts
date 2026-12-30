@@ -11,10 +11,15 @@ import { sweepExpired } from './sweep.js'
 const DAILY_PAGE_UNIT = 200
 /** perPage=300으로 호출 시 500 에러 확인(2026-07-28 실측) — 안전 마진으로 100 사용 */
 const KSTARTUP_PAGE_UNIT = 100
+/**
+ * 크론의 시도당 제한(10분, crawler.yml) 안에 K-Startup 수집과 만료 정리까지 끝나도록 AI 추출을 제한한다.
+ * 마지막 1건은 예산을 넘겨 최대 약 2분 30초(다운로드 30초 + 모델 2개 × 60초) 더 걸릴 수 있다.
+ */
+const ENRICH_BUDGET_MS = 5 * 60_000
 
 async function main(): Promise<void> {
   const items = await fetchAnnouncements({ pageIndex: 1, pageUnit: DAILY_PAGE_UNIT })
-  const { upserted, expired } = await processAnnouncements(items)
+  const { upserted, expired } = await processAnnouncements(items, { enrichBudgetMs: ENRICH_BUDGET_MS })
 
   if (expired > 0) {
     console.log(`[crawler] 이미 마감된 공고 ${expired}건 제외`)

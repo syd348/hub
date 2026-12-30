@@ -37,6 +37,13 @@ describe('getDdayLabel', () => {
     expect(getDdayLabel({ dday: 5, deadline: '2026-08-01' })).toBe('D-5')
   })
 
+  it.each([
+    [0, 'D-0'],
+    [-1, '마감'],
+  ])('마감 경계: dday %i이면 %s를 표시한다', (dday, label) => {
+    expect(getDdayLabel({ dday, deadline: '2026. 8. 1' })).toBe(label)
+  })
+
   it('NO_DEADLINE_DDAY면 원문 deadline 텍스트를 그대로 반환한다', () => {
     expect(
       getDdayLabel({ dday: NO_DEADLINE_DDAY, deadline: '예산 소진시까지' }),

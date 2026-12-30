@@ -1,5 +1,5 @@
 import type { OnboardingProfile } from '@hub/shared'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SubsidyRow } from './mappers.js'
 
 // 이슈 #109: loadAll()에 TTL 캐시가 생겨 모듈 스코프에 결과가 남는다.
@@ -39,7 +39,7 @@ function makeRow(overrides: Partial<SubsidyRow>): SubsidyRow {
     amount: '최대 100만원',
     dday: 10,
     match_score: 50,
-    deadline: '2026. 8. 1',
+    deadline: '상시 접수', // 날짜면 dday가 오늘 기준으로 재계산되므로, 실행 날짜와 무관하게 고정
     method: '온라인',
     qualifications: [],
     documents: [],
@@ -315,5 +315,41 @@ describe('findAll — sort: amount 금액 파싱 (콤마/단위 없는 금액)',
     ]
     const result = await findAll('amount')
     expect(result.items.map((item) => item.id)).toEqual(['2', '1'])
+  })
+})
+
+describe('dday 재계산', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-30T03:00:00Z'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('목록은 저장된 dday 대신 마감일 기준 값을 쓰고, 그 값으로 정렬한다', async () => {
+    state.rows = [
+      makeRow({ id: 'later', dday: 1, deadline: '2027. 1. 10' }),
+      makeRow({ id: 'tomorrow', dday: 154, deadline: '2026. 12. 31' }),
+    ]
+    const { items } = await findAll('deadline')
+    expect(items.map((i) => [i.id, i.dday])).toEqual([['tomorrow', 1], ['later', 11]])
+  })
+
+  it('목록에서 마감된 공고는 빼고, 오늘 마감과 상시 접수는 남긴다', async () => {
+    state.rows = [
+      makeRow({ id: 'expired', dday: 5, deadline: '2026. 12. 29' }),
+      makeRow({ id: 'today', dday: 5, deadline: '2026. 12. 30' }),
+      makeRow({ id: 'always', dday: 9999, deadline: '상시 접수' }),
+    ]
+    const { items, total } = await findAll('deadline')
+    expect(items.map((i) => [i.id, i.dday])).toEqual([['today', 0], ['always', 9999]])
+    expect(total).toBe(2)
+  })
+
+  it('상세도 마감일 기준 dday를 반환한다', async () => {
+    state.single = makeRow({ id: 'detail', dday: 154, deadline: '2026. 12. 31' })
+    expect((await findById('detail'))?.dday).toBe(1)
   })
 })
