@@ -1,6 +1,6 @@
 import type { OnboardingProfile, SortOption, Subsidy, SubsidyListItem } from '@hub/shared'
 import { sampleSubsidies } from '../data/sample-subsidies.js'
-import { rowToSubsidy, type SubsidyRow } from './mappers.js'
+import { currentDday, rowToSubsidy, type SubsidyRow } from './mappers.js'
 import { SUBSIDIES_TABLE, supabase } from './supabase.js'
 
 /**
@@ -49,7 +49,7 @@ function rowToMatchCandidate(row: MatchCandidateRow): MatchCandidate {
     name: row.name,
     org: row.org,
     amount: row.amount,
-    dday: row.dday,
+    dday: currentDday(row),
     match: row.match_score,
     deadline: row.deadline,
     region: row.region,
@@ -243,7 +243,8 @@ async function loadAll(): Promise<MatchCandidate[]> {
   }
 
   const mapStartedAt = performance.now()
-  const mapped = rows.map(rowToMatchCandidate)
+  // 크롤러의 만료 정리가 멈춰도 마감된 공고가 마감임박순 맨 앞에 노출되지 않게 제외한다
+  const mapped = rows.map(rowToMatchCandidate).filter((candidate) => candidate.dday >= 0)
   console.log(
     `[timing] loadAll: rowToMatchCandidate mapping (${rows.length} rows) took ${(performance.now() - mapStartedAt).toFixed(1)}ms`,
   )

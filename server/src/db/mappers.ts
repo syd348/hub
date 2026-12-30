@@ -1,4 +1,4 @@
-import type { OnboardingProfile, SortOption, Subsidy } from '@hub/shared'
+import { recomputeDday, type OnboardingProfile, type SortOption, type Subsidy } from '@hub/shared'
 
 /** subsidies 테이블 row (snake_case, 예약어 회피 컬럼) */
 export interface SubsidyRow {
@@ -30,6 +30,14 @@ export interface SubsidyRow {
   created_at?: string
 }
 
+/**
+ * 저장된 dday는 수집 시점 값이라 재수집되지 않은 공고는 날이 지나도 그대로다 — 마감일에서
+ * 오늘(KST) 기준으로 다시 계산한다. 날짜가 아닌 마감일("상시 접수" 등)은 저장값을 쓴다.
+ */
+export function currentDday(row: Pick<SubsidyRow, 'dday' | 'deadline'>, now: Date = new Date()): number {
+  return recomputeDday(row.deadline, now) ?? row.dday
+}
+
 /** DB row → Subsidy 타입 (API/프론트에서 쓰는 형태) */
 export function rowToSubsidy(row: SubsidyRow): Subsidy {
   return {
@@ -37,7 +45,7 @@ export function rowToSubsidy(row: SubsidyRow): Subsidy {
     name: row.name,
     org: row.org,
     amount: row.amount,
-    dday: row.dday,
+    dday: currentDday(row),
     match: row.match_score,
     deadline: row.deadline,
     method: row.method,

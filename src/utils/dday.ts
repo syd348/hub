@@ -11,5 +11,6 @@ export function getDdayClass(dday: number): string {
 /** D-day 뱃지 라벨 — 상시/소진시까지 공고는 원문 마감 텍스트를 보여준다 (이슈 #82) */
 export function getDdayLabel(subsidy: Pick<Subsidy, 'dday' | 'deadline'>): string {
   if (subsidy.dday === NO_DEADLINE_DDAY) return subsidy.deadline
+  if (subsidy.dday < 0) return '마감'
   return `D-${subsidy.dday}`
 }
