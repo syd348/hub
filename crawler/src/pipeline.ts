@@ -1,10 +1,11 @@
+import type { Subsidy } from '@hub/shared'
+import { enrichAnnouncements } from './ai-enrichment.js'
 import { applyAiExtraction } from './apply-ai-extraction.js'
 import { parseAttachment } from './attachment.js'
 import type { BizinfoAnnouncement } from './bizinfo-client.js'
-import { enrichAnnouncements } from './ai-enrichment.js'
 import { getCachedExtractions } from './document-cache.js'
+import type { ExtractedFields } from './gemini-extract.js'
 import { mapAnnouncementToSubsidy } from './mapper.js'
-import { SUBSIDIES_TABLE, supabase } from './supabase.js'
 import { upsertSubsidies } from './upsert.js'
 
 export interface ProcessResult {
@@ -12,49 +13,54 @@ export interface ProcessResult {
   expired: number
 }
 
-/**
- * 이번에 조회된 공고 중 아직 DB에 없는(=신규) id만 걸러낸다.
- * 첨부파일 AI 추출(이슈 #67)은 무료 티어 호출 한도가 있어 신규 공고에만 실행한다 — 이미
- * 저장된 공고를 매 실행마다 재추출하면 한도를 금방 소진한다.
- */
-async function filterNewItems(items: BizinfoAnnouncement[]): Promise<BizinfoAnnouncement[]> {
-  if (items.length === 0) return []
+export interface ProcessOptions {
+  /** AI 추출에 쓸 최대 시간(ms). 생략하면 제한 없음(로컬에서 돌리는 backfill용) */
+  enrichBudgetMs?: number
+}
 
-  const ids = items.map((item) => item.pblancId)
-  const { data, error } = await supabase.from(SUBSIDIES_TABLE).select('id').in('id', ids)
-  if (error) {
-    throw new Error(`Supabase 조회 실패: ${error.message}`)
-  }
+function toSubsidy(item: BizinfoAnnouncement, cache: Map<string, ExtractedFields>): Subsidy {
+  const atchFileId = parseAttachment(item)?.atchFileId
+  const base = { ...mapAnnouncementToSubsidy(item), atchFileId }
+  return applyAiExtraction(base, atchFileId ? (cache.get(atchFileId) ?? null) : null)
+}
 
-  const existingIds = new Set((data ?? []).map((row) => row.id as string))
-  return items.filter((item) => !existingIds.has(item.pblancId))
+/** 처리 가능한 첨부파일이 있는데 아직 AI 추출 캐시가 없는 공고인지 */
+function needsEnrichment(item: BizinfoAnnouncement, cache: Map<string, ExtractedFields>): boolean {
+  const attachment = parseAttachment(item)
+  return attachment !== null && attachment.format !== 'unsupported' && !cache.has(attachment.atchFileId)
+}
+
+function attachmentIds(items: BizinfoAnnouncement[]): string[] {
+  return items.map((item) => parseAttachment(item)?.atchFileId).filter((id): id is string => id !== undefined)
 }
 
 /**
- * 공고 배열 -> Subsidy 정규화 -> AI 추출 결과 병합 -> 이미 마감된 공고 제외 -> Supabase upsert.
+ * 공고 배열 -> Subsidy 정규화 -> 이미 마감된 공고 제외 -> Supabase upsert -> AI 추출 -> 결과 반영.
  * index.ts(일일 실행)와 backfill.ts(전체 순회)가 공유하는 파이프라인.
- * 신규 공고의 첨부파일은 AI로 구조화 추출해 `document_extractions`에 캐싱하고(이슈 #67 묶음 2),
- * 이번에 조회된 전체 공고(신규 여부 무관)에 대해 캐시를 조회해 Subsidy에 병합한다(묶음 3) —
- * 캐시가 이전 실행에서 이미 채워져 있었을 수도 있어서 신규 항목으로 한정하지 않는다.
+ *
+ * 느린 AI 추출(이슈 #67)보다 저장을 먼저 한다 — 신규 공고가 많이 밀리면 추출만으로 크론의
+ * 10분 제한을 넘겨, 공고가 한 건도 저장되지 않은 채 종료됐다.
+ * 추출 대상은 "DB에 없는 공고"가 아니라 "추출 캐시가 없는 공고"다 — 먼저 저장하므로 신규
+ * 여부로 고르면 시간 예산 안에 처리하지 못한 공고가 영영 추출되지 않는다.
  */
-export async function processAnnouncements(items: BizinfoAnnouncement[]): Promise<ProcessResult> {
-  const newItems = await filterNewItems(items)
-  await enrichAnnouncements(newItems)
+export async function processAnnouncements(
+  items: BizinfoAnnouncement[],
+  { enrichBudgetMs }: ProcessOptions = {},
+): Promise<ProcessResult> {
+  if (items.length === 0) return { upserted: 0, expired: 0 }
 
-  const atchFileIds = items
-    .map((item) => parseAttachment(item)?.atchFileId)
-    .filter((id): id is string => id !== undefined)
-  const cache = await getCachedExtractions(atchFileIds)
+  const cache = await getCachedExtractions(attachmentIds(items))
+  const entries = items.map((item) => ({ item, subsidy: toSubsidy(item, cache) }))
+  const active = entries.filter(({ subsidy }) => subsidy.dday >= 0)
+  const { count } = await upsertSubsidies(active.map(({ subsidy }) => subsidy))
 
-  const subsidies = items.map((item) => {
-    const atchFileId = parseAttachment(item)?.atchFileId
-    const base = { ...mapAnnouncementToSubsidy(item), atchFileId }
-    return applyAiExtraction(base, atchFileId ? (cache.get(atchFileId) ?? null) : null)
-  })
+  const pending = active.map(({ item }) => item).filter((item) => needsEnrichment(item, cache))
+  if (pending.length > 0) {
+    await enrichAnnouncements(pending, enrichBudgetMs)
+    const extracted = await getCachedExtractions(attachmentIds(pending))
+    const enriched = pending.filter((item) => !needsEnrichment(item, extracted))
+    await upsertSubsidies(enriched.map((item) => toSubsidy(item, extracted)))
+  }
 
-  const active = subsidies.filter((s) => s.dday >= 0)
-  const expired = subsidies.length - active.length
-
-  const { count } = await upsertSubsidies(active)
-  return { upserted: count, expired }
+  return { upserted: count, expired: items.length - active.length }
 }
