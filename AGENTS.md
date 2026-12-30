@@ -57,6 +57,7 @@ npm run dev                 # client + server 동시 실행
 - 클라이언트 API 호출: `/api/*` → Vite proxy → `http://localhost:3001`
 - 헬스체크: `GET /api/health`
 - 크롤러 수동 실행: `npm run run -w @hub/crawler`
+- 누락 공고 백필: GitHub Actions의 `Backfill` 워크플로우 수동 실행
 
 ## 테스트
 
